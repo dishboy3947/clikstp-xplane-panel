@@ -39,7 +39,7 @@ using namespace clikstp;
 
 namespace {
 
-const char* kVersion = "0.1.0";
+const char* kVersion = "0.2.0";
 
 std::string gPluginDir;      // .../Resources/plugins/CLIKSTP/
 std::string gPrefsFile;
@@ -139,6 +139,8 @@ void EnsureWindow() {
         actions.selectTool = [](const std::string& id) { gClient.SelectTool(id); };
         actions.startApp = [] { gClient.StartApp(); };
         actions.openPage = OpenPage;
+        actions.input = [](const std::string& control, const std::string& action) { gClient.Input(control, action); };
+        actions.reorderTools = [](const std::vector<std::string>& ids) { gClient.ReorderTools(ids); };
         DrawPanel(state, fonts, actions, gMemory);
     };
 }

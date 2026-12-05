@@ -4,14 +4,19 @@ A native X-Plane window showing the CLIKSTP pad, like the toolbar panel in MSFS:
 
 - the pad's screen (the selected tool and its readout, or "Awaiting sim connection"),
 - App and Pad lights, and which avionics unit the 16 keys drive,
+- the three encoders, laid out as on the pad: **Left** and **Right** (- / +, and the name for the knob's press) side by
+  side, **Tool** (< / >) below. A click on - or + is one click of the knob; hold it and it keeps turning, about 11
+  clicks a second, and stops the moment you let go,
 - what needs attention (the app isn't running, it's stopped: with a **Start** button, the pad isn't plugged in),
 - the tools the big encoder visits in this aircraft, in a list that scrolls under the fixed top and keeps the selected
-  tool in the middle, so the next and previous ones show. Click one to select it.
+  tool in the middle, so the next and previous ones show. Click one to select it. **Reorder** them with the ▲ ▼
+  arrows, or drag one onto another row: the new order is saved into tools.json, as on the CLIKSTP page (the tools not
+  listed, such as hidden ones or the other layer's, keep their places).
 
 It's an ordinary X-Plane window: drag it, resize it, close it with its × button, **pop it out** into its own window
 (another monitor), and in **VR** it goes into the headset with the other windows.
 
-The plugin only shows and selects: the CLIKSTP app drives X-Plane (through X-Plane's web API) and the pad. The panel
+The plugin shows, selects, turns and reorders; the CLIKSTP app drives X-Plane (through X-Plane's web API) and the pad. The panel
 talks to the app on this computer at http://127.0.0.1:8780, the same API the CLIKSTP page uses.
 
 ## Install
@@ -66,14 +71,15 @@ again with the line above.
 |---|---|
 | `src/plugin.cpp` | The plugin: menu, command, settings, saving the window's place, VR in and out. |
 | `src/imgui_xplm.{h,cpp}` | Dear ImGui in an XPLM window: X-Plane's frame and buttons, mouse and wheel in, ImGui's triangles drawn with X-Plane's GL state. Clipping goes through X-Plane's published matrices (`sim/graphics/view/{modelview,projection}_matrix`, `viewport`), so it's right at any UI scale, popped out, or in VR, and the fonts are rasterized at the real pixel density so text stays sharp. The panel never takes keyboard focus: keys keep flying the aircraft. |
-| `src/api_client.{h,cpp}` | Reads `GET /api/status` on its own thread (4 times a second while the panel is open, every 2 s while it's closed) and sends the clicks (`POST /api/tools/{id}/select`, `POST /api/app/start`). X-Plane's thread only copies the latest state: it never waits on the network. |
+| `src/api_client.{h,cpp}` | Reads `GET /api/status` on its own thread (4 times a second while the panel is open, every 2 s while it's closed, and at once when it opens) and sends the clicks: `POST /api/tools/{id}/select`, `POST /api/app/start`, `POST /api/input` for the encoders (clicks that pile up while one is on its way go together, with a `count`), and a new tool order (`GET` then `PUT /api/tools/layout`, with `If-Match`, read again once if tools.json changed meanwhile). X-Plane's thread only copies the latest state and queues: it never waits on the network. |
 | `src/http.{h,cpp}` | A tiny HTTP/1.0 client for 127.0.0.1 (no libraries). |
 | `src/panel_ui.{h,cpp}` | The panel itself, drawn from that state, in the CLIKSTP page's colours. No X-Plane in it. |
 | `tools/preview.cpp` | Renders the panel to a PNG without X-Plane (a small software rasterizer): `cmake --build build --target clikstp_panel_preview`, then `clikstp_panel_preview out.png --demo flying` or `--port 8780` for the live app. |
-| `tools/fake_xplane.cpp` | A pretend X-Plane for Linux: loads the built `lin.xpl`, provides the XPLM and GL calls it makes, opens the panel from the menu, clicks and scrolls it, and writes screenshots (at a 1.5x UI scale, to exercise the clipping maths). How the plugin was tested before it met the real sim. |
+| `tools/fake_xplane.cpp` | A pretend X-Plane for Linux (`cmake --build build --target clikstp_fake_xplane`): loads the built `lin.xpl`, provides the XPLM and GL calls it makes, opens the panel from the menu, clicks, holds, drags and scrolls it, and writes screenshots (at a 1.5x UI scale, to exercise the clipping maths). How the plugin was tested before it met the real sim. The panel remembers whether it was open, and `menu:0` toggles it, so give each run a fresh output folder. |
+| `tools/mock_app.js` | A pretend CLIKSTP app (Node): a status with tools, and a record of the encoder clicks and order saves it got (`GET /test/calls`). Put `port=8791` in `panel.ini` next to the built plugin. |
 
 ## Not yet
 
-- Tried in the real X-Plane (built and exercised against `fake_xplane` with the real CLIKSTP app only).
+- The encoder buttons and reordering (0.2.0) tried in the real X-Plane: they were built and exercised against
+  `fake_xplane` and `tools/mock_app.js`, and cross-compiled for Windows with MinGW.
 - A Mac build (`mac.xpl`).
-- Encoder buttons on the panel (left out on purpose, like the MSFS panel: the pad's knobs do that).

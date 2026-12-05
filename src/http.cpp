@@ -52,7 +52,8 @@ static void SetTimeouts(socket_t s, int ms) {
 #endif
 }
 
-HttpResult HttpRequest(const char* method, int port, const std::string& path, const std::string& body, int timeoutMs) {
+HttpResult HttpRequest(const char* method, int port, const std::string& path, const std::string& body, int timeoutMs,
+                       const std::string& headers) {
     HttpResult result;
     socket_t s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == kBadSocket) { result.error = "no socket"; return result; }
@@ -73,7 +74,7 @@ HttpResult HttpRequest(const char* method, int port, const std::string& path, co
     std::string req = std::string(method) + " " + path + " HTTP/1.0\r\n"
                       "Host: 127.0.0.1:" + std::to_string(port) + "\r\n"
                       "Accept: application/json\r\n"
-                      "User-Agent: CLIKSTP-XPlane-Panel\r\n";
+                      "User-Agent: CLIKSTP-XPlane-Panel\r\n" + headers;
     if (!body.empty() || std::strcmp(method, "GET") != 0) {
         req += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
     }

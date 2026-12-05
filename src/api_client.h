@@ -9,6 +9,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "panel_state.h"
 
@@ -34,11 +35,26 @@ public:
     void SelectTool(const std::string& id);
     void StartApp();
 
+    // One click of an encoder ("left", "right", "big"; "cw", "ccw" or "click", the knob's press). Clicks that pile up
+    // while a request is on its way go together in the next one, so a held button stops the moment it's let go.
+    void Input(const std::string& control, const std::string& action);
+
+    // The tools the panel lists, in their new order. Saved into tools.json's "order": the listed tools take the
+    // places the listed tools had, the rest (other layers, other sims, hidden) keep theirs, as on the CLIKSTP page.
+    // Shown at once; the next status confirms it (or puts it back, if it couldn't be saved).
+    void ReorderTools(const std::vector<std::string>& listed);
+
     int Port() const { return port_; }
 
 private:
+    struct PendingInput {
+        std::string control, action;
+        int count = 0;
+    };
+
     void Run();
     void Poll();
+    void SaveOrder(const std::vector<std::string>& listed);
 
     int port_ = 8780;
     std::thread thread_;
@@ -49,6 +65,10 @@ private:
     std::condition_variable wake_;
     PanelState state_;
     std::deque<std::pair<std::string, std::string>> posts_;   // (path, body)
+    std::deque<PendingInput> inputs_;
+    std::vector<std::string> order_;                            // the latest reorder, waiting to be saved
+    bool orderPending_ = false;
+    bool poke_ = false;                                         // ask for the status now (the panel just opened)
 };
 
 }  // namespace clikstp

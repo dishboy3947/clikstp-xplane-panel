@@ -5,6 +5,7 @@
 //
 //   fake_xplane <path/to/CLIKSTP/64/lin.xpl> <out-dir> [script...]
 //   script steps: shot:NAME   frames:N   sleep:MS   click:X,Y (window-local, y down)   wheel:X,Y,CLICKS
+//                 hold:X,Y,MS (press, keep drawing frames, let go)   drag:X1,Y1,X2,Y2 (press, move in steps, let go)
 //                 hide   show   menu:N   disable
 #include <dlfcn.h>
 
@@ -283,6 +284,40 @@ int main(int argc, char** argv) {
                 Frame();
             }
             std::printf("%s at %d,%d\n", s[0] == 'c' ? "click" : "wheel", x, y);
+        }
+        else if (s.rfind("hold:", 0) == 0) {
+            Window* w = gWindows.at(0);
+            int x, y, ms;
+            std::sscanf(arg.c_str(), "%d,%d,%d", &x, &y, &ms);
+            int gx = w->p.left + x, gy = w->p.top - y;
+            w->p.handleCursorFunc(w, gx, gy, w->p.refcon);
+            Frame();
+            w->p.handleMouseClickFunc(w, gx, gy, xplm_MouseDown, w->p.refcon);
+            auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (std::chrono::steady_clock::now() < until) {   // X-Plane keeps sending drags while it's held
+                w->p.handleMouseClickFunc(w, gx, gy, xplm_MouseDrag, w->p.refcon);
+                Frame();
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            }
+            w->p.handleMouseClickFunc(w, gx, gy, xplm_MouseUp, w->p.refcon);
+            Frame();
+            std::printf("hold at %d,%d for %d ms\n", x, y, ms);
+        }
+        else if (s.rfind("drag:", 0) == 0) {
+            Window* w = gWindows.at(0);
+            int x1, y1, x2, y2;
+            std::sscanf(arg.c_str(), "%d,%d,%d,%d", &x1, &y1, &x2, &y2);
+            auto at = [&](int x, int y, XPLMMouseStatus st) {
+                int gx = w->p.left + x, gy = w->p.top - y;
+                w->p.handleCursorFunc(w, gx, gy, w->p.refcon);
+                w->p.handleMouseClickFunc(w, gx, gy, st, w->p.refcon);
+                Frame();
+            };
+            at(x1, y1, xplm_MouseDown);
+            for (int k = 1; k <= 12; k++) at(x1 + (x2 - x1) * k / 12, y1 + (y2 - y1) * k / 12, xplm_MouseDrag);
+            at(x2, y2, xplm_MouseDrag);
+            at(x2, y2, xplm_MouseUp);
+            std::printf("drag %d,%d -> %d,%d\n", x1, y1, x2, y2);
         }
         else if (s == "disable") { disable(); disabled = true; }
         else if (s.rfind("menuname:", 0) == 0) { Menu* m = gMenus.at(0); std::printf("menu item %s: %s\n", arg.c_str(), m->items.at(std::stoi(arg)).first.c_str()); }

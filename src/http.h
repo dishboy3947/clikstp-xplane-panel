@@ -12,9 +12,10 @@ struct HttpResult {
     std::string error;       // why it failed, for the log
 };
 
-// One request; blocks up to timeoutMs. Call from a worker thread, never from X-Plane's.
+// One request; blocks up to timeoutMs. Call from a worker thread, never from X-Plane's. headers: extra header lines,
+// each ending in "\r\n" ("If-Match: ...\r\n").
 HttpResult HttpRequest(const char* method, int port, const std::string& path, const std::string& body = "",
-                       int timeoutMs = 1500);
+                       int timeoutMs = 1500, const std::string& headers = "");
 
 // Once per process, before the first request (Winsock wants it; elsewhere it does nothing).
 void HttpInit();

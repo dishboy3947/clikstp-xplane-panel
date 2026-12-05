@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "imgui.h"
+#include "imgui_internal.h"   // ArrowButtonEx: an arrow button as tall as the row
 
 namespace clikstp {
 
@@ -96,6 +97,60 @@ static void Screen(const PanelState& s, const PanelFonts& f) {
     ImGui::PopFont();
 }
 
+// A turn button: a click on the press (not the release, so it answers at once), and more while it's held.
+static void TurnButton(const char* text, const char* control, const char* action, ImVec2 size, const PanelActions& a,
+                       PanelMemory& m) {
+    ImGui::Button(text, size);
+    std::string key = std::string(control) + "/" + action;
+    double now = ImGui::GetTime();
+    if (ImGui::IsItemActivated()) {
+        if (a.input) a.input(control, action);
+        m.held = key;
+        m.nextTurn = now + HoldDelay;
+    } else if (ImGui::IsItemActive() && m.held == key) {
+        // At X-Plane's frame rate a repeat can come due between frames: catch up, don't drift.
+        for (int n = 0; now >= m.nextTurn && n < 5; ++n) {
+            if (a.input) a.input(control, action);
+            m.nextTurn += HoldEvery;
+        }
+        if (now >= m.nextTurn) m.nextTurn = now + HoldEvery;
+    } else if (m.held == key) {
+        m.held.clear();
+    }
+}
+
+// One encoder, as on the pad: [-] Left [+]. The middle is the knob's press (sent on the press, once).
+static void Encoder(const char* control, const char* label, const char* ccw, const char* cw, float width, const PanelActions& a,
+                    PanelMemory& m) {
+    ImGui::PushID(control);
+    float height = ImGui::GetFrameHeight() + 10;   // tall enough to hit in VR
+    float side = std::max(34.f, height);
+    float middle = std::max(20.f, width - 2 * side - 4);
+    TurnButton(ccw, control, "ccw", ImVec2(side, height), a, m);
+    ImGui::SameLine(0, 2);
+    ImGui::Button(label, ImVec2(middle, height));
+    if (ImGui::IsItemActivated() && a.input) a.input(control, "click");
+    ImGui::SameLine(0, 2);
+    TurnButton(cw, control, "cw", ImVec2(side, height), a, m);
+    ImGui::PopID();
+}
+
+// The three encoders laid out as on the pad: left and right side by side, the big one centred below them.
+static void Encoders(const PanelState& s, const PanelActions& a, PanelMemory& m) {
+    bool usable = s.reachable && s.running;
+    if (!usable) m.held.clear();
+    ImGui::BeginDisabled(!usable);
+    float width = ImGui::GetContentRegionAvail().x;
+    float gap = ImGui::GetStyle().ItemSpacing.x;
+    float half = (width - gap) / 2;
+    Encoder("left", "Left", "-", "+", half, a, m);
+    ImGui::SameLine(0, gap);
+    Encoder("right", "Right", "-", "+", half, a, m);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - half) / 2);
+    Encoder("big", "Tool", "<", ">", half, a, m);
+    ImGui::EndDisabled();
+}
+
 static void Hint(const char* text, const ImVec4& colour, const PanelFonts& f) {
     ImGui::PushFont(f.note);
     ImGui::PushStyleColor(ImGuiCol_Text, colour);
@@ -126,6 +181,8 @@ void DrawPanel(const PanelState& s, const PanelFonts& f, const PanelActions& act
         ImGui::PopFont();
     }
 
+    Encoders(s, actions, memory);
+
     if (!s.reachable) {
         Hint("Can't reach the CLIKSTP app. Start it on this computer (it lives in the tray); this panel connects on its own.",
              col::Red, f);
@@ -151,15 +208,40 @@ void DrawPanel(const PanelState& s, const PanelFonts& f, const PanelActions& act
                                                                                  : "The tools show here once X-Plane is connected.");
         ImGui::PopFont();
     }
-    for (const PanelTool& t : s.tools) {
+    // Each row: the tool (click to select, drag onto another row to move it there), then up / down arrows.
+    int moveFrom = -1, moveTo = -1;
+    const int count = static_cast<int>(s.tools.size());
+    const float rowHeight = ImGui::GetTextLineHeight() + 10;   // tall rows: easy to hit in VR and on a small popped-out window
+    const float arrow = ImGui::GetFrameHeight();
+    for (int i = 0; i < count; ++i) {
+        const PanelTool& t = s.tools[i];
         bool current = t.id == s.currentId;
         ImGui::PushID(t.id.c_str());
+        float labelWidth = ImGui::GetContentRegionAvail().x - 2 * arrow - 2 - ImGui::GetStyle().ItemSpacing.x;
         if (current) ImGui::PushStyleColor(ImGuiCol_Text, col::Amber);
-        // Tall rows: easy to hit in VR and on a small popped-out window.
-        if (ImGui::Selectable(t.label.c_str(), current, 0, ImVec2(0, ImGui::GetTextLineHeight() + 10)) && !current &&
-            actions.selectTool)
+        if (ImGui::Selectable(t.label.c_str(), current, 0, ImVec2(labelWidth, rowHeight)) && !current && actions.selectTool)
             actions.selectTool(t.id);
         if (current) ImGui::PopStyleColor();
+        if (ImGui::BeginDragDropSource()) {
+            ImGui::SetDragDropPayload("CLIKSTP_TOOL", &i, sizeof i);
+            ImGui::TextUnformatted(t.label.c_str());
+            ImGui::EndDragDropSource();
+        }
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("CLIKSTP_TOOL")) { moveFrom = *static_cast<const int*>(p->Data); moveTo = i; }
+            ImGui::EndDragDropTarget();
+        }
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, col::Muted);
+        ImGui::BeginDisabled(i == 0);
+        if (ImGui::ArrowButtonEx("up", ImGuiDir_Up, ImVec2(arrow, rowHeight))) { moveFrom = i; moveTo = i - 1; }
+        ImGui::EndDisabled();
+        ImGui::SameLine(0, 2);
+        ImGui::BeginDisabled(i == count - 1);
+        if (ImGui::ArrowButtonEx("down", ImGuiDir_Down, ImVec2(arrow, rowHeight))) { moveFrom = i; moveTo = i + 1; }
+        ImGui::EndDisabled();
+        ImGui::PopStyleColor(2);
         // The big encoder moved: scroll the new tool into the middle, so its neighbours (next / previous) show.
         if (current && memory.scrolledTo != t.id) {
             ImGui::SetScrollHereY(0.5f);
@@ -168,6 +250,14 @@ void DrawPanel(const PanelState& s, const PanelFonts& f, const PanelActions& act
         ImGui::PopID();
     }
     ImGui::EndChild();
+    if (moveFrom >= 0 && moveTo >= 0 && moveTo < count && moveFrom != moveTo && actions.reorderTools) {
+        std::vector<std::string> ids;
+        for (const PanelTool& t : s.tools) ids.push_back(t.id);
+        std::string moved = ids[moveFrom];
+        ids.erase(ids.begin() + moveFrom);
+        ids.insert(ids.begin() + moveTo, moved);
+        actions.reorderTools(ids);
+    }
 
     // --- Footer ---
     ImGui::PushFont(f.note);
