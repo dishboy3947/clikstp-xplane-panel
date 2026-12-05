@@ -83,7 +83,10 @@ void ApiClient::Stop() {
 
 void ApiClient::SetVisible(bool visible) {
     bool was = visible_.exchange(visible);
-    if (visible && !was) wake_.notify_all();   // fresh the moment it opens
+    if (visible && !was) {   // fresh the moment it opens, not after the closed panel's 2 s wait
+        { std::lock_guard<std::mutex> lock(mutex_); poke_ = true; }
+        wake_.notify_all();
+    }
 }
 
 PanelState ApiClient::Snapshot() const {
@@ -110,9 +113,75 @@ void ApiClient::StartApp() {
     wake_.notify_all();
 }
 
+void ApiClient::Input(const std::string& control, const std::string& action) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        // The app takes up to 50 clicks in one request.
+        if (!inputs_.empty() && inputs_.back().control == control && inputs_.back().action == action && inputs_.back().count < 50)
+            ++inputs_.back().count;
+        else
+            inputs_.push_back({control, action, 1});
+    }
+    wake_.notify_all();
+}
+
+void ApiClient::ReorderTools(const std::vector<std::string>& listed) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        order_ = listed;
+        orderPending_ = true;
+        // Show it at once: the same tools, in the new order.
+        std::vector<PanelTool> tools;
+        for (const auto& id : listed)
+            for (const auto& t : state_.tools)
+                if (t.id == id) tools.push_back(t);
+        if (tools.size() == state_.tools.size()) { state_.tools = std::move(tools); ++state_.generation; }
+    }
+    wake_.notify_all();
+}
+
+// Read the full layout, put the listed tools in their new order into the places they had, write it back.
+void ApiClient::SaveOrder(const std::vector<std::string>& listed) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        HttpResult got = HttpRequest("GET", port_, "/api/tools/layout");
+        if (got.status != 200) return;
+        json layout = json::parse(got.body, nullptr, false);
+        if (!layout.is_object() || !layout.contains("tools") || !layout["tools"].is_array()) return;
+        std::string etag = Str(layout, "etag");
+
+        std::vector<std::string> order, hide;
+        size_t next = 0, found = 0;
+        for (const json& t : layout["tools"]) {
+            std::string id = Str(t, "id");
+            if (Bool(t, "hidden")) hide.push_back(id);
+            bool isListed = false;
+            for (const auto& l : listed) if (l == id) { isListed = true; break; }
+            if (isListed && next < listed.size()) { order.push_back(listed[next++]); ++found; }
+            else order.push_back(id);
+        }
+        if (found != listed.size()) return;   // the tools changed meanwhile: the next status shows the real order
+
+        json body = {{"hide", hide}, {"order", order}};
+        HttpResult put = HttpRequest("PUT", port_, "/api/tools/layout", body.dump(), 1500,
+                                     etag.empty() ? std::string() : "If-Match: " + etag + "\r\n");
+        if (put.status != 412) return;   // saved, or refused for good; 412: tools.json changed under us, read it again
+    }
+}
+
 void ApiClient::Run() {
     while (!stop_) {
-        // Clicks first, so the status that follows shows them.
+        // Encoder clicks first (they're the ones you feel), then the other clicks, so the status after shows them.
+        for (;;) {
+            PendingInput in;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (inputs_.empty()) break;
+                in = std::move(inputs_.front());
+                inputs_.pop_front();
+            }
+            json body = {{"control", in.control}, {"action", in.action}, {"count", in.count}};
+            HttpRequest("POST", port_, "/api/input", body.dump());
+        }
         for (;;) {
             std::pair<std::string, std::string> post;
             {
@@ -123,12 +192,19 @@ void ApiClient::Run() {
             }
             HttpRequest("POST", port_, post.first, post.second);
         }
+        std::vector<std::string> order;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (orderPending_) { order.swap(order_); orderPending_ = false; }
+        }
+        if (!order.empty()) SaveOrder(order);
 
         Poll();
 
         auto wait = visible_ ? std::chrono::milliseconds(250) : std::chrono::milliseconds(2000);
         std::unique_lock<std::mutex> lock(mutex_);
-        wake_.wait_for(lock, wait, [this] { return stop_.load() || !posts_.empty(); });
+        wake_.wait_for(lock, wait, [this] { return stop_.load() || !posts_.empty() || !inputs_.empty() || orderPending_ || poke_; });
+        poke_ = false;
     }
 }
 

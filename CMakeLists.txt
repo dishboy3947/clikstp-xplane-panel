@@ -8,7 +8,7 @@
 #
 # The result is build/CLIKSTP/: copy that folder into X-Plane 12/Resources/plugins/.
 cmake_minimum_required(VERSION 3.16)
-project(clikstp_xplane_panel VERSION 0.1.0 LANGUAGES CXX)
+project(clikstp_xplane_panel VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -82,3 +82,13 @@ add_executable(clikstp_panel_preview EXCLUDE_FROM_ALL tools/preview.cpp)
 target_link_libraries(clikstp_panel_preview PRIVATE panel_core)
 target_include_directories(clikstp_panel_preview PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
 target_compile_definitions(clikstp_panel_preview PRIVATE CLIKSTP_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fonts")
+
+# --- A pretend X-Plane (Linux): loads the built lin.xpl, opens the panel, clicks, holds, drags and takes screenshots
+# (not built by default). clikstp_fake_xplane build/CLIKSTP/64/lin.xpl out menu:0 frames:20 click:147,143 shot:after
+if(UNIX AND NOT APPLE)
+  add_executable(clikstp_fake_xplane EXCLUDE_FROM_ALL tools/fake_xplane.cpp)
+  target_include_directories(clikstp_fake_xplane PRIVATE ${SDK}/CHeaders/XPLM ${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb)
+  target_compile_definitions(clikstp_fake_xplane PRIVATE IBM=0 APL=0 LIN=1 XPLM200=1 XPLM210=1 XPLM300=1 XPLM301=1 XPLM302=1 XPLM303=1 XPLM400=1)
+  target_link_libraries(clikstp_fake_xplane PRIVATE ${CMAKE_DL_LIBS})
+  target_link_options(clikstp_fake_xplane PRIVATE -rdynamic)   # the plugin finds the XPLM and GL calls in here
+endif()
