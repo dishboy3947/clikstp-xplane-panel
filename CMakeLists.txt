@@ -91,4 +91,6 @@ if(UNIX AND NOT APPLE)
   target_compile_definitions(clikstp_fake_xplane PRIVATE IBM=0 APL=0 LIN=1 XPLM200=1 XPLM210=1 XPLM300=1 XPLM301=1 XPLM302=1 XPLM303=1 XPLM400=1)
   target_link_libraries(clikstp_fake_xplane PRIVATE ${CMAKE_DL_LIBS})
   target_link_options(clikstp_fake_xplane PRIVATE -rdynamic)   # the plugin finds the XPLM and GL calls in here
+  # ...so they must be visible: not the hidden default the plugin is built with.
+  set_target_properties(clikstp_fake_xplane PROPERTIES CXX_VISIBILITY_PRESET default)
 endif()

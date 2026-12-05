@@ -1,0 +1,72 @@
+# Builds the plugin for Windows, macOS and Linux on every pull request (when it's opened, and again on each new
+# push to it), and on Linux runs the smoke test: the built lin.xpl in the pretend X-Plane, against the pretend
+# CLIKSTP app, clicking the encoder buttons and a reorder arrow (tools/smoke_test.js). Everything the build needs is
+# in third_party/, so nothing is downloaded but the runners' own compilers.
+name: Test
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            xpl: win.xpl
+          - os: macos-latest
+            xpl: mac.xpl
+          - os: ubuntu-latest
+            xpl: lin.xpl
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: OpenGL headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl-dev
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build the plugin
+        run: cmake --build build --config Release --parallel
+
+      - name: Check the plugin is where X-Plane looks for it
+        shell: bash
+        run: |
+          test -f "build/CLIKSTP/64/${{ matrix.xpl }}"
+          test -f build/CLIKSTP/fonts/Roboto-Medium.ttf
+          test -f build/CLIKSTP/panel.ini.example
+          ls -l build/CLIKSTP/64
+
+      # The built plugin, to try a PR's version in X-Plane without building it.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CLIKSTP-${{ runner.os }}
+          path: build/CLIKSTP
+          retention-days: 7
+
+      # ---- Linux: the smoke test, and the preview tool still builds ----
+      - name: Build the pretend X-Plane and the preview tool
+        if: runner.os == 'Linux'
+        run: cmake --build build --config Release --target clikstp_fake_xplane clikstp_panel_preview --parallel
+
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: 22
+
+      - name: Smoke test
+        if: runner.os == 'Linux'
+        run: node tools/smoke_test.js build
